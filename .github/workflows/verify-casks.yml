@@ -28,6 +28,13 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           set -euo pipefail
+          # With Gatekeeper off, spctl accepts anything.
+          spctl --status | grep -qx "assessments enabled"
+          # A program without a Developer ID must be refused, or the check below proves nothing.
+          cp /bin/echo unnotarized && codesign --force --sign - unnotarized
+          if spctl --assess --type install unnotarized; then
+            echo "Gatekeeper accepted a program that isn't notarized"; exit 1
+          fi
           brew tap ourostack/tap "https://github.com/${GITHUB_REPOSITORY}"
           for cask in Casks/*.rb; do
             tool="$(basename "$cask" .rb)"
@@ -35,8 +42,7 @@ jobs:
             brew install --cask "ourostack/tap/$tool"
             "$tool" version
             "$tool" --help >/dev/null
-            if xattr -p com.apple.quarantine "$(brew --prefix)/bin/$tool" >/dev/null 2>&1; then
-              echo "quarantine attribute still set on $tool"; exit 1
-            fi
+            # Homebrew leaves its quarantine mark on, so a first run succeeds only if Gatekeeper accepts the binary.
+            spctl --assess --type install --verbose=2 "$(brew --prefix)/bin/$tool"
             echo "::endgroup::"
           done
