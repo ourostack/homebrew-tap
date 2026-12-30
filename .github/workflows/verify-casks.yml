@@ -17,7 +17,12 @@ permissions:
 
 jobs:
   verify:
-    runs-on: macos-latest
+    # Each cask ships a binary per architecture, and Gatekeeper judges each one separately.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -31,9 +36,12 @@ jobs:
           # With Gatekeeper off, spctl accepts anything.
           spctl --status | grep -qx "assessments enabled"
           # A program without a Developer ID must be refused, or the check below proves nothing.
-          cp /bin/echo unnotarized && codesign --force --sign - unnotarized
-          if spctl --assess --type install unnotarized; then
-            echo "Gatekeeper accepted a program that isn't notarized"; exit 1
+          cp /bin/echo unnotarized
+          codesign --force --sign - unnotarized
+          verdict=0
+          spctl --assess --type install unnotarized || verdict=$?
+          if [ "$verdict" != 3 ]; then
+            echo "Gatekeeper should refuse an unnotarized program with exit 3, but gave $verdict"; exit 1
           fi
           brew tap ourostack/tap "https://github.com/${GITHUB_REPOSITORY}"
           for cask in Casks/*.rb; do
